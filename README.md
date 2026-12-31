@@ -36,60 +36,33 @@ On Supabase, run the same `UPDATE` in the SQL editor.
 
 ## Deploy
 
+The API is hosted on Render as a free Docker web service:
+
+- Service: `arena-api`
+- URL: `https://arena-api-lsbb.onrender.com`
+- Docs: `https://arena-api-lsbb.onrender.com/docs`
+- Repo: `https://github.com/suryaraj05/arena-backend`
+- Region: Frankfurt
+- Health check: `GET /api/v1/health`
+
 Do not run migrations on app startup. Run them as a separate command against `DATABASE_MIGRATE_URL`.
 
-Use the Supabase **transaction pooler** URI (port 6543) for `DATABASE_URL`. Use the **session pooler** URI for `DATABASE_MIGRATE_URL` from the host and GitHub Actions (IPv4). Direct URIs are IPv6-only unless the project has the IPv4 add-on.
+Use the Supabase **transaction pooler** URI (port 6543) for `DATABASE_URL`. Use the **session pooler** URI (port 5432) for `DATABASE_MIGRATE_URL` (IPv4). Direct URIs are IPv6-only unless the project has the IPv4 add-on.
 
-The current free host is a Render Docker web service. Set `NODE_ENV=production`, `DB_POOL_MAX=5`, `SUPABASE_URL`, and `DATABASE_URL` on the service. Health check: `GET /api/v1/health`. Free Render instances sleep after 15 idle minutes and wake on the next request.
+Set these on the Render service:
 
-Cloud Run remains an optional later path. Replace `PROJECT_ID` and the secret values. These commands are for you to run; nothing here deploys automatically.
+- `NODE_ENV=production`
+- `DB_POOL_MAX=5`
+- `SUPABASE_URL`
+- `DATABASE_URL` (transaction pooler, port 6543)
 
-```powershell
-gcloud auth login
-gcloud config set project PROJECT_ID
-gcloud services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com cloudbuild.googleapis.com
+Render injects `PORT`. The app already listens on `0.0.0.0`. Free instances sleep after 15 idle minutes and wake on the next request. Pushes to `main` auto-deploy.
 
-gcloud artifacts repositories create arena --repository-format=docker --location=asia-south1
-
-$env:DATABASE_URL_VALUE = "TRANSACTION_POOLER_URI"
-$env:DATABASE_MIGRATE_URL_VALUE = "SESSION_POOLER_URI"
-$env:SUPABASE_URL_VALUE = "https://YOUR_PROJECT.supabase.co"
-[System.IO.File]::WriteAllText("$pwd\secret.tmp", $env:DATABASE_URL_VALUE)
-gcloud secrets create arena-database-url --data-file=secret.tmp
-[System.IO.File]::WriteAllText("$pwd\secret.tmp", $env:DATABASE_MIGRATE_URL_VALUE)
-gcloud secrets create arena-database-migrate-url --data-file=secret.tmp
-[System.IO.File]::WriteAllText("$pwd\secret.tmp", $env:SUPABASE_URL_VALUE)
-gcloud secrets create arena-supabase-url --data-file=secret.tmp
-Remove-Item secret.tmp
-
-$projectNumber = gcloud projects describe PROJECT_ID --format="value(projectNumber)"
-$runtimeSa = "$projectNumber-compute@developer.gserviceaccount.com"
-gcloud secrets add-iam-policy-binding arena-database-url --member="serviceAccount:$runtimeSa" --role="roles/secretmanager.secretAccessor"
-gcloud secrets add-iam-policy-binding arena-database-migrate-url --member="serviceAccount:$runtimeSa" --role="roles/secretmanager.secretAccessor"
-gcloud secrets add-iam-policy-binding arena-supabase-url --member="serviceAccount:$runtimeSa" --role="roles/secretmanager.secretAccessor"
-
-gcloud builds submit --tag asia-south1-docker.pkg.dev/PROJECT_ID/arena/api:latest
-
-gcloud run jobs deploy arena-migrate --image asia-south1-docker.pkg.dev/PROJECT_ID/arena/api:latest --region asia-south1 --command node --args dist/db/migrate.js --set-secrets DATABASE_URL=arena-database-url:latest,DATABASE_MIGRATE_URL=arena-database-migrate-url:latest --max-retries 0
-gcloud run jobs execute arena-migrate --region asia-south1 --wait
-
-gcloud run deploy arena-api --image asia-south1-docker.pkg.dev/PROJECT_ID/arena/api:latest --region asia-south1 --allow-unauthenticated --port 8080 --max 2 --max-instances 2 --set-env-vars NODE_ENV=production,DB_POOL_MAX=5 --set-secrets DATABASE_URL=arena-database-url:latest,SUPABASE_URL=arena-supabase-url:latest
-```
-
-`--max 2` and `DB_POOL_MAX=5` keep at most 10 app connections. Supabase Free allows 200 pooler clients and 60 direct connections; leave the rest for Auth and admin sessions.
-
-Health check: `GET /api/v1/health`.
-
-Later deploys: rebuild the image, run `arena-migrate`, then `gcloud run deploy` again.
+`DB_POOL_MAX=5` keeps the free instance inside Supabase Free pooler limits. Supabase Free allows 200 pooler clients and 60 direct connections; leave the rest for Auth and admin sessions.
 
 ## Rollback
 
-On Render, open the service, choose a previous successful deploy, and roll back. Cloud Run:
-
-```powershell
-gcloud run revisions list --service arena-api --region asia-south1
-gcloud run services update-traffic arena-api --region asia-south1 --to-revisions REVISION_NAME=100
-```
+On Render, open `arena-api`, choose a previous successful deploy, and roll back.
 
 Rollback does not undo migrations. Restore a dump if a migration must be reversed.
 
