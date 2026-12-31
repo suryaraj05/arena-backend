@@ -1,0 +1,19 @@
+node_modules
+dist
+coverage
+.git
+.github
+.env
+.env.local
+.env.*
+!.env.example
+secret.tmp
+tools
+test
+*.md
+*.dump
+*.dump.enc
+*.tar
+*.tar.enc
+*.tsbuildinfo
+Esports Platform Product and Technical Blueprint.docx

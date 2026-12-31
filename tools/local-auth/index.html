@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arena local token</title>
+    <style>
+      body { font-family: sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+      textarea { width: 100%; min-height: 10rem; }
+      button { padding: 0.5rem 1rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Local Google sign-in</h1>
+    <p>This page is for local API testing only. It is not part of the deployed backend.</p>
+    <p>Add <code>http://127.0.0.1:5179</code> as a Supabase Auth redirect URL.</p>
+    <button id="signin">Sign in with Google</button>
+    <p id="status"></p>
+    <textarea id="token" readonly placeholder="Access token appears here"></textarea>
+    <script type="module">
+      import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+      const config = await fetch('/config').then((r) => r.json());
+      const supabase = createClient(config.supabaseUrl, config.anonKey);
+      const status = document.getElementById('status');
+      const token = document.getElementById('token');
+
+      async function showSession() {
+        const { data } = await supabase.auth.getSession();
+        if (data.session?.access_token) {
+          token.value = data.session.access_token;
+          status.textContent = 'Signed in. Copy the access token into Authorization: Bearer.';
+        }
+      }
+
+      document.getElementById('signin').addEventListener('click', async () => {
+        status.textContent = 'Redirecting to Google…';
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: { redirectTo: window.location.origin },
+        });
+        if (error) status.textContent = error.message;
+      });
+
+      await showSession();
+    </script>
+  </body>
+</html>

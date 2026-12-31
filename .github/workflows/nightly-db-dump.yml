@@ -1,0 +1,42 @@
+name: nightly-db-dump
+
+on:
+  schedule:
+    - cron: '30 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dump database
+        env:
+          DATABASE_MIGRATE_URL: ${{ secrets.DATABASE_MIGRATE_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$DATABASE_MIGRATE_URL"
+          bash tools/backup/dump.sh
+          docker run --rm -v "$PWD:/out" postgres:17 pg_restore -l /out/arena-public.dump
+          docker run --rm -v "$PWD:/out" postgres:17 pg_restore -l /out/arena-auth.dump
+
+      - name: Encrypt dump
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$BACKUP_ENCRYPTION_KEY"
+          node tools/backup/crypt.mjs encrypt arena-backup.tar arena-backup.tar.enc
+          test -s arena-backup.tar.enc
+          rm -f arena-public.dump arena-auth.dump arena-backup.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arena-db-dump-${{ github.run_id }}
+          path: arena-backup.tar.enc
+          retention-days: 14
+          if-no-files-found: error
