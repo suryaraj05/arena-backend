@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 
 export function anonymousClientKey(
@@ -12,6 +13,30 @@ export function anonymousClientKey(
     return normalizeClientIp(fallbackIp);
   }
   return fallbackIp?.trim() || 'unknown';
+}
+
+export function trustedProxyClientIp(
+  providedSecret: string | undefined,
+  providedIp: string | undefined,
+  expectedSecret: string | undefined,
+): string | undefined {
+  if (!expectedSecret || expectedSecret.length < 32) {
+    return undefined;
+  }
+  if (!providedSecret || !secretsMatch(providedSecret, expectedSecret)) {
+    return undefined;
+  }
+  const candidate = firstHeaderValue(providedIp);
+  if (candidate && isIP(candidate)) {
+    return candidate;
+  }
+  return undefined;
+}
+
+function secretsMatch(provided: string, expected: string): boolean {
+  const left = createHash('sha256').update(provided).digest();
+  const right = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(left, right);
 }
 
 export function normalizeClientIp(ip: string): string {

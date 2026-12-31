@@ -27,6 +27,11 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): AppEnv {
     throw new Error('Set SUPABASE_URL or AUTH_ISSUER and AUTH_JWKS_URL');
   }
 
+  const proxySecret = raw.PROXY_SHARED_SECRET?.trim();
+  if (proxySecret && proxySecret.length < 32) {
+    throw new Error('PROXY_SHARED_SECRET must be at least 32 characters');
+  }
+
   return {
     nodeEnv: raw.NODE_ENV ?? 'development',
     port,

@@ -14,9 +14,12 @@ describe('rate limit', () => {
   );
   const createdIds: string[] = [];
   const previousLimit = process.env.THROTTLE_LIMIT;
+  const previousProxySecret = process.env.PROXY_SHARED_SECRET;
+  const proxySecret = 'proxy-secret-for-tests-32chars!!';
 
   beforeAll(async () => {
     process.env.THROTTLE_LIMIT = '3';
+    process.env.PROXY_SHARED_SECRET = proxySecret;
     jwks = await startTestJwks();
     process.env.AUTH_ISSUER = jwks.issuer;
     process.env.AUTH_AUDIENCE = jwks.audience;
@@ -35,6 +38,11 @@ describe('rate limit', () => {
       delete process.env.THROTTLE_LIMIT;
     } else {
       process.env.THROTTLE_LIMIT = previousLimit;
+    }
+    if (previousProxySecret === undefined) {
+      delete process.env.PROXY_SHARED_SECRET;
+    } else {
+      process.env.PROXY_SHARED_SECRET = previousProxySecret;
     }
   });
 
@@ -105,6 +113,88 @@ describe('rate limit', () => {
       .set('CF-Connecting-IP', 'not-an-ip')
       .set('X-Forwarded-For', '203.0.113.30')
       .expect(429);
+  });
+
+  it('ignores a forwarded client IP when the proxy secret is missing', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await request(app.getHttpServer())
+        .get('/api/v1/games')
+        .set('CF-Connecting-IP', '203.0.113.40')
+        .set('X-Arena-Client-IP', `198.51.100.${40 + i}`)
+        .expect(200);
+    }
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', '203.0.113.40')
+      .set('X-Arena-Client-IP', '198.51.100.49')
+      .expect(429);
+  });
+
+  it('ignores a forwarded client IP when the proxy secret is wrong', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await request(app.getHttpServer())
+        .get('/api/v1/games')
+        .set('CF-Connecting-IP', '203.0.113.41')
+        .set('X-Arena-Client-IP', `198.51.100.${50 + i}`)
+        .set('X-Arena-Proxy-Secret', 'wrong-secret-value-32-characters!')
+        .expect(200);
+    }
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', '203.0.113.41')
+      .set('X-Arena-Client-IP', '198.51.100.59')
+      .set('X-Arena-Proxy-Secret', 'wrong-secret-value-32-characters!')
+      .expect(429);
+  });
+
+  it('does not throw when the proxy secret has the wrong length', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', '203.0.113.42')
+      .set('X-Arena-Client-IP', '198.51.100.60')
+      .set('X-Arena-Proxy-Secret', 'short')
+      .expect(200);
+  });
+
+  it('falls back to CF-Connecting-IP when the secret is valid but the IP is not', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await request(app.getHttpServer())
+        .get('/api/v1/games')
+        .set('CF-Connecting-IP', '203.0.113.43')
+        .set('X-Arena-Client-IP', 'not-an-ip')
+        .set('X-Arena-Proxy-Secret', proxySecret)
+        .expect(200);
+    }
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', '203.0.113.43')
+      .set('X-Arena-Client-IP', 'still-not-an-ip')
+      .set('X-Arena-Proxy-Secret', proxySecret)
+      .expect(429);
+  });
+
+  it('limits anonymous callers by forwarded IP when the proxy secret is valid', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await request(app.getHttpServer())
+        .get('/api/v1/games')
+        .set('CF-Connecting-IP', '203.0.113.44')
+        .set('X-Arena-Client-IP', '198.51.100.70')
+        .set('X-Arena-Proxy-Secret', proxySecret)
+        .expect(200);
+    }
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', '203.0.113.45')
+      .set('X-Arena-Client-IP', '198.51.100.70')
+      .set('X-Arena-Proxy-Secret', proxySecret)
+      .expect(429);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', '203.0.113.44')
+      .set('X-Arena-Client-IP', '198.51.100.71')
+      .set('X-Arena-Proxy-Secret', proxySecret)
+      .expect(200);
   });
 
   it('groups anonymous IPv6 callers by /64', async () => {

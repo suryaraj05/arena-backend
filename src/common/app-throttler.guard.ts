@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthedRequest } from './auth.decorators';
-import { anonymousClientKey } from './client-ip';
+import { anonymousClientKey, trustedProxyClientIp } from './client-ip';
 
 @Injectable()
 export class AppThrottlerGuard extends ThrottlerGuard {
@@ -10,8 +10,13 @@ export class AppThrottlerGuard extends ThrottlerGuard {
     if (request.authUserId) {
       return `user:${request.authUserId}`;
     }
+    const proxied = trustedProxyClientIp(
+      headerValue(request.headers?.['x-arena-proxy-secret']),
+      headerValue(request.headers?.['x-arena-client-ip']),
+      process.env.PROXY_SHARED_SECRET?.trim(),
+    );
     const cf = headerValue(request.headers?.['cf-connecting-ip']);
-    return `ip:${anonymousClientKey(cf, request.ip)}`;
+    return `ip:${anonymousClientKey(proxied ?? cf, request.ip)}`;
   }
 }
 

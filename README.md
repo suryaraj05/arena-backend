@@ -55,6 +55,7 @@ Set these on the Render service:
 - `DB_POOL_MAX=5`
 - `SUPABASE_URL`
 - `DATABASE_URL` (transaction pooler, port 6543)
+- `PROXY_SHARED_SECRET` (at least 32 characters; same value as the Vercel proxy)
 
 Render injects `PORT`. The app already listens on `0.0.0.0`. Free instances sleep after 15 idle minutes and wake on the next request. Pushes to `main` auto-deploy.
 
