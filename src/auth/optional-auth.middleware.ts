@@ -18,23 +18,25 @@ export class OptionalAuthMiddleware implements NestMiddleware {
     if (token) {
       try {
         req.authUserId = await this.jwt.verify(token);
-        const [row] = await this.db
-          .select()
-          .from(users)
-          .where(eq(users.id, req.authUserId))
-          .limit(1);
-        if (row) {
-          req.user = {
-            id: row.id,
-            username: row.username,
-            dob: row.dob,
-            role: row.role,
-            university: row.university,
-            location: row.location,
-          };
-        }
       } catch {
         // Leave the caller anonymous for rate limiting; AuthGuard still rejects protected routes.
+        next();
+        return;
+      }
+      const [row] = await this.db
+        .select()
+        .from(users)
+        .where(eq(users.id, req.authUserId))
+        .limit(1);
+      if (row) {
+        req.user = {
+          id: row.id,
+          username: row.username,
+          dob: row.dob,
+          role: row.role,
+          university: row.university,
+          location: row.location,
+        };
       }
     }
     next();

@@ -2,30 +2,21 @@ import {
   CanActivate,
   ExecutionContext,
   ForbiddenException,
-  Inject,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { eq } from 'drizzle-orm';
 import {
   ALLOW_UNONBOARDED_KEY,
   AuthedRequest,
   IS_PUBLIC_KEY,
 } from '../common/auth.decorators';
-import { DRIZZLE, Database } from '../db/db.module';
-import { users } from '../db/schema';
-import { JwtVerifier } from './jwt.verifier';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(
-    private readonly reflector: Reflector,
-    private readonly jwt: JwtVerifier,
-    @Inject(DRIZZLE) private readonly db: Database,
-  ) {}
+  constructor(private readonly reflector: Reflector) {}
 
-  async canActivate(context: ExecutionContext): Promise<boolean> {
+  canActivate(context: ExecutionContext): boolean {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -42,25 +33,13 @@ export class AuthGuard implements CanActivate {
         message: 'Missing bearer token',
       });
     }
-
-    const userId = await this.jwt.verify(token);
-    req.authUserId = userId;
-
-    const [row] = await this.db
-      .select()
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-
-    if (row) {
-      req.user = {
-        id: row.id,
-        username: row.username,
-        dob: row.dob,
-        role: row.role,
-        university: row.university,
-        location: row.location,
-      };
+    if (!req.authUserId) {
+      throw new UnauthorizedException({
+        code: 'UNAUTHORIZED',
+        message: 'Invalid token',
+      });
+    }
+    if (req.user) {
       return true;
     }
 
