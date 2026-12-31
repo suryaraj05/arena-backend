@@ -2,14 +2,14 @@ import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/co
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../common/auth.decorators';
-import { SQL } from '../db/db.module';
+import { HEALTH_SQL } from '../db/db.module';
 import { SqlClient } from '../db/sql';
 
 @ApiTags('health')
 @SkipThrottle()
 @Controller('health')
 export class HealthController {
-  constructor(@Inject(SQL) private readonly sql: SqlClient) {}
+  constructor(@Inject(HEALTH_SQL) private readonly sql: SqlClient) {}
 
   @Get()
   @Public()

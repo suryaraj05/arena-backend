@@ -17,8 +17,6 @@ import {
   idempotencyKeys,
   registrationPlayers,
   registrations,
-  teamMembers,
-  teams,
 } from '../db/schema';
 import { CreateRegistrationDto } from '../tournaments/dto';
 
@@ -71,46 +69,92 @@ export class RegistrationsService {
         const waitlistNo =
           state === 'waitlisted' ? tournament.next_waitlist_no : null;
 
-        const [registration] = await tx
-          .insert(registrations)
-          .values({
-            tournamentId,
-            teamId: dto.teamId ?? null,
-            captainId: userId,
-            state,
-            waitlistNo,
-          })
-          .returning();
-
-        await tx.insert(registrationPlayers).values(
-          roster.map((player) => ({
-            registrationId: registration!.id,
-            tournamentId,
-            userId: player.userId,
-            ingameUid: player.ingameUid,
-            active: true,
-          })),
+        const playerValues = sql.join(
+          roster.map(
+            (player) => sql`(${player.userId}::uuid, ${player.ingameUid})`,
+          ),
+          sql`, `,
         );
-
-        if (state === 'confirmed') {
-          await tx.execute(
-            sql`UPDATE tournaments SET slots_taken = slots_taken + 1, updated_at = now() WHERE id = ${tournamentId}`,
-          );
-        } else {
-          await tx.execute(
-            sql`UPDATE tournaments SET next_waitlist_no = next_waitlist_no + 1, updated_at = now() WHERE id = ${tournamentId}`,
-          );
+        const [written] = await tx.execute<{
+          id: string;
+          teamId: string | null;
+          state: string;
+          waitlistNo: number | null;
+        }>(sql`
+          WITH reg AS (
+            INSERT INTO registrations (tournament_id, team_id, captain_id, state, waitlist_no)
+            VALUES (
+              ${tournamentId}::uuid,
+              ${dto.teamId ?? null}::uuid,
+              ${userId}::uuid,
+              ${state}::registration_state,
+              ${waitlistNo}
+            )
+            RETURNING id, tournament_id, team_id, state, waitlist_no
+          ),
+          players AS (
+            INSERT INTO registration_players (registration_id, tournament_id, user_id, ingame_uid, active)
+            SELECT reg.id, reg.tournament_id, v.user_id, v.ingame_uid, true
+            FROM reg
+            CROSS JOIN (VALUES ${playerValues}) AS v(user_id, ingame_uid)
+            RETURNING registration_id
+          ),
+          slot AS (
+            UPDATE tournaments
+            SET
+              slots_taken = slots_taken + ${state === 'confirmed' ? 1 : 0},
+              next_waitlist_no = next_waitlist_no + ${state === 'waitlisted' ? 1 : 0},
+              updated_at = now()
+            WHERE id = ${tournamentId}::uuid
+            RETURNING id
+          ),
+          body AS (
+            SELECT
+              id,
+              team_id,
+              state,
+              waitlist_no,
+              jsonb_build_object(
+                'id', id,
+                'tournamentId', tournament_id,
+                'teamId', team_id,
+                'state', state,
+                'waitlistNo', waitlist_no
+              ) AS response_body
+            FROM reg
+          ),
+          keyed AS (
+            UPDATE idempotency_keys
+            SET status_code = 201, response_body = body.response_body
+            FROM body
+            WHERE idempotency_keys.user_id = ${userId}::uuid
+              AND idempotency_keys.key = ${idempotencyKey}
+            RETURNING idempotency_keys.key
+          )
+          SELECT
+            body.id,
+            body.team_id AS "teamId",
+            body.state,
+            body.waitlist_no AS "waitlistNo"
+          FROM body
+        `);
+        if (!written) {
+          throw new ConflictException({
+            code: 'CONFLICT',
+            message: 'Could not store registration',
+          });
         }
 
-        const body = {
-          id: registration!.id,
-          tournamentId,
-          teamId: registration!.teamId,
-          state,
-          waitlistNo,
+        return {
+          status: 201,
+          body: {
+            id: written.id,
+            tournamentId,
+            teamId: written.teamId,
+            state: written.state,
+            waitlistNo: written.waitlistNo,
+          },
         };
-        await this.storeKey(tx, userId, idempotencyKey, 201, body);
-        return { status: 201, body };
       });
     } catch (err) {
       if (err instanceof HttpException) {
@@ -302,7 +346,25 @@ export class RegistrationsService {
       });
     }
 
-    const team = await this.lockTeam(tx, teamId);
+    const rows = await tx.execute<{
+      id: string;
+      game_id: string;
+      captain_id: string;
+      user_id: string | null;
+      ingame_uid: string | null;
+    }>(sql`
+      SELECT t.id, t.game_id, t.captain_id, tm.user_id, gp.ingame_uid
+      FROM teams t
+      LEFT JOIN team_members tm ON tm.team_id = t.id
+      LEFT JOIN game_profiles gp
+        ON gp.user_id = tm.user_id AND gp.game_id = t.game_id
+      WHERE t.id = ${teamId}::uuid
+      FOR UPDATE OF t
+    `);
+    const team = rows[0];
+    if (!team) {
+      throw new NotFoundException({ code: 'NOT_FOUND', message: 'Team not found' });
+    }
     if (team.game_id !== tournament.game_id) {
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
@@ -316,10 +378,7 @@ export class RegistrationsService {
       });
     }
 
-    const members = await tx
-      .select({ userId: teamMembers.userId })
-      .from(teamMembers)
-      .where(eq(teamMembers.teamId, teamId));
+    const members = rows.filter((row) => row.user_id);
     if (members.length !== tournament.team_size) {
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
@@ -327,14 +386,15 @@ export class RegistrationsService {
       });
     }
 
-    const roster: { userId: string; ingameUid: string }[] = [];
-    for (const member of members) {
-      roster.push({
-        userId: member.userId,
-        ingameUid: await this.requireProfile(tx, member.userId, tournament.game_id),
-      });
-    }
-    return roster;
+    return members.map((member) => {
+      if (!member.ingame_uid) {
+        throw new BadRequestException({
+          code: 'GAME_PROFILE_REQUIRED',
+          message: 'Every player needs a game profile for this game',
+        });
+      }
+      return { userId: member.user_id!, ingameUid: member.ingame_uid };
+    });
   }
 
   private async requireProfile(tx: Tx, userId: string, gameId: string) {
@@ -408,23 +468,19 @@ export class RegistrationsService {
     path: string,
     requestHash: string,
   ): Promise<IdempotentResult | null> {
-    await tx
-      .insert(idempotencyKeys)
-      .values({ userId, key, method, path, requestHash })
-      .onConflictDoNothing();
-
     const locked = await tx.execute<{
       method: string;
       path: string;
       request_hash: string;
       status_code: number | null;
       response_body: unknown;
-    }>(
-      sql`SELECT method, path, request_hash, status_code, response_body
-          FROM idempotency_keys
-          WHERE user_id = ${userId} AND key = ${key}
-          FOR UPDATE`,
-    );
+    }>(sql`
+      INSERT INTO idempotency_keys (user_id, key, method, path, request_hash)
+      VALUES (${userId}::uuid, ${key}, ${method}, ${path}, ${requestHash})
+      ON CONFLICT (user_id, key) DO UPDATE
+        SET request_hash = idempotency_keys.request_hash
+      RETURNING method, path, request_hash, status_code, response_body
+    `);
     const row = locked[0];
     if (!row) {
       throw new ConflictException({
