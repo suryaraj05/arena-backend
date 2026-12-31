@@ -8,6 +8,7 @@ export type TestJwks = {
   jwksUrl: string;
   sign: (claims: {
     sub: string;
+    email?: string;
     issuer?: string;
     audience?: string;
     expiresInSeconds?: number;
@@ -38,9 +39,9 @@ export async function startTestJwks(): Promise<TestJwks> {
     issuer,
     audience,
     jwksUrl: `http://127.0.0.1:${port}/jwks.json`,
-    sign: async ({ sub, issuer: iss, audience: aud, expiresInSeconds }) => {
+    sign: async ({ sub, email, issuer: iss, audience: aud, expiresInSeconds }) => {
       const now = Math.floor(Date.now() / 1000);
-      return new SignJWT({})
+      return new SignJWT({ email: email ?? `${sub}@example.com` })
         .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
         .setSubject(sub)
         .setIssuer(iss ?? issuer)

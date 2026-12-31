@@ -14,10 +14,12 @@ export type AuthUser = {
   role: 'player' | 'admin';
   university: string | null;
   location: string | null;
+  email?: string | null;
 };
 
 export type AuthedRequest = Request & {
   authUserId: string;
+  authEmail?: string | null;
   user?: AuthUser;
 };
 

@@ -38,13 +38,15 @@ export class TournamentsService {
   async create(adminId: string, dto: CreateTournamentDto) {
     this.assertWindow(dto.regOpensAt, dto.regClosesAt, dto.startsAt);
     const [game] = await this.db
-      .select({ id: games.id })
+      .select({ id: games.id, code: games.code })
       .from(games)
       .where(eq(games.id, dto.gameId))
       .limit(1);
     if (!game) {
       throw new NotFoundException({ code: 'NOT_FOUND', message: 'Game not found' });
     }
+    const registrationMode = dto.registrationMode ?? 'team';
+    this.assertMode(registrationMode, dto.teamSize, game.code);
     const [row] = await this.db
       .insert(tournaments)
       .values({
@@ -53,6 +55,7 @@ export class TournamentsService {
         teamSize: dto.teamSize,
         capacity: dto.capacity,
         state: 'draft',
+        registrationMode,
         regOpensAt: new Date(dto.regOpensAt),
         regClosesAt: new Date(dto.regClosesAt),
         startsAt: new Date(dto.startsAt),
@@ -71,11 +74,14 @@ export class TournamentsService {
           team_size: number;
           capacity: number;
           slots_taken: number;
+          registration_mode: string;
+          room_details_release_at: Date | null;
           reg_opens_at: Date;
           reg_closes_at: Date;
           starts_at: Date;
         }>(
           sql`SELECT state, game_id, name, team_size, capacity, slots_taken,
+                     registration_mode, room_details_release_at,
                      reg_opens_at, reg_closes_at, starts_at
               FROM tournaments WHERE id = ${id} FOR UPDATE`,
         );
@@ -93,6 +99,10 @@ export class TournamentsService {
           teamSize: currentRow.team_size,
           capacity: currentRow.capacity,
           slotsTaken: currentRow.slots_taken,
+          registrationMode: currentRow.registration_mode,
+          roomDetailsReleaseAt: currentRow.room_details_release_at
+            ? new Date(currentRow.room_details_release_at)
+            : null,
           regOpensAt: new Date(currentRow.reg_opens_at),
           regClosesAt: new Date(currentRow.reg_closes_at),
           startsAt: new Date(currentRow.starts_at),
@@ -121,6 +131,13 @@ export class TournamentsService {
           name: dto.name?.trim() ?? current.name,
           teamSize: dto.teamSize ?? current.teamSize,
           capacity: dto.capacity ?? current.capacity,
+          registrationMode: current.registrationMode as 'team' | 'leader',
+          roomDetailsReleaseAt:
+            dto.roomDetailsReleaseAt === undefined
+              ? current.roomDetailsReleaseAt
+              : dto.roomDetailsReleaseAt
+                ? new Date(dto.roomDetailsReleaseAt)
+                : null,
           regOpensAt: dto.regOpensAt ? new Date(dto.regOpensAt) : current.regOpensAt,
           regClosesAt: dto.regClosesAt ? new Date(dto.regClosesAt) : current.regClosesAt,
           startsAt: dto.startsAt ? new Date(dto.startsAt) : current.startsAt,
@@ -136,6 +153,15 @@ export class TournamentsService {
             message: 'capacity cannot be below slots taken',
           });
         }
+        const [game] = await tx
+          .select({ code: games.code })
+          .from(games)
+          .where(eq(games.id, next.gameId))
+          .limit(1);
+        if (!game) {
+          throw new NotFoundException({ code: 'NOT_FOUND', message: 'Game not found' });
+        }
+        this.assertMode(next.registrationMode, next.teamSize, game.code);
 
         const [row] = await tx
           .update(tournaments)
@@ -254,7 +280,7 @@ export class TournamentsService {
     if (!tournament) {
       throw new NotFoundException({ code: 'NOT_FOUND', message: 'Tournament not found' });
     }
-    return this.db
+    const rows = await this.db
       .select({
         id: registrations.id,
         teamId: registrations.teamId,
@@ -262,12 +288,33 @@ export class TournamentsService {
         captainUsername: users.username,
         state: registrations.state,
         waitlistNo: registrations.waitlistNo,
+        squadName: registrations.squadName,
+        leaderName: registrations.leaderName,
+        whatsapp: registrations.whatsapp,
+        email: registrations.email,
+        lobby: registrations.lobby,
+        finalist: registrations.finalist,
         createdAt: registrations.createdAt,
       })
       .from(registrations)
       .innerJoin(users, eq(users.id, registrations.captainId))
       .where(eq(registrations.tournamentId, id))
       .orderBy(registrations.createdAt);
+    const players = await this.db
+      .select({
+        registrationId: registrationPlayers.registrationId,
+        userId: registrationPlayers.userId,
+        ingameUid: registrationPlayers.ingameUid,
+        active: registrationPlayers.active,
+      })
+      .from(registrationPlayers)
+      .where(eq(registrationPlayers.tournamentId, id));
+    return rows.map((row) => ({
+      ...row,
+      gameIds: players
+        .filter((player) => player.registrationId === row.id)
+        .map((player) => player.ingameUid),
+    }));
   }
 
   toPublic(row: typeof tournaments.$inferSelect) {
@@ -282,7 +329,18 @@ export class TournamentsService {
       regOpensAt: row.regOpensAt,
       regClosesAt: row.regClosesAt,
       startsAt: row.startsAt,
+      registrationMode: row.registrationMode,
+      roomDetailsReleaseAt: row.roomDetailsReleaseAt,
     };
+  }
+
+  private assertMode(mode: string, teamSize: number, gameCode: string) {
+    if (mode === 'leader' && (teamSize !== 4 || gameCode !== 'ff_max')) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Leader tournaments must be Free Fire MAX squads',
+      });
+    }
   }
 
   private assertWindow(opens: string, closes: string, starts: string) {

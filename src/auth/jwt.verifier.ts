@@ -15,7 +15,7 @@ export class JwtVerifier {
     this.jwks = createRemoteJWKSet(new URL(config.get('authJwksUrl', { infer: true })));
   }
 
-  async verify(token: string): Promise<string> {
+  async verify(token: string): Promise<{ sub: string; email: string | null }> {
     try {
       const { payload } = await jwtVerify(token, this.jwks, {
         issuer: this.issuer,
@@ -27,7 +27,10 @@ export class JwtVerifier {
           message: 'Invalid token',
         });
       }
-      return payload.sub;
+      return {
+        sub: payload.sub,
+        email: typeof payload.email === 'string' && payload.email.length > 0 ? payload.email : null,
+      };
     } catch (err) {
       if (err instanceof UnauthorizedException) {
         throw err;

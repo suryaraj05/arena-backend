@@ -12,6 +12,9 @@ const TABLES = [
   'registrations',
   'registration_players',
   'idempotency_keys',
+  'tournament_rooms',
+  'tournament_announcements',
+  'registration_results',
 ];
 
 describe('schema', () => {

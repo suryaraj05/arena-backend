@@ -1,12 +1,20 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  Equals,
+  IsArray,
+  IsBoolean,
   IsDateString,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  ValidateIf,
+  Max,
   Min,
   MinLength,
 } from 'class-validator';
@@ -43,6 +51,11 @@ export class CreateTournamentDto {
   @ApiProperty()
   @IsDateString()
   startsAt!: string;
+
+  @ApiPropertyOptional({ enum: ['team', 'leader'] })
+  @IsOptional()
+  @IsIn(['team', 'leader'])
+  registrationMode?: 'team' | 'leader';
 }
 
 export class UpdateTournamentDto {
@@ -84,6 +97,12 @@ export class UpdateTournamentDto {
   @IsOptional()
   @IsDateString()
   startsAt?: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsDateString()
+  roomDetailsReleaseAt?: string | null;
 }
 
 export class UpdateTournamentStateDto {
@@ -99,4 +118,96 @@ export class CreateRegistrationDto {
   @IsOptional()
   @IsUUID()
   teamId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  squadName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  leaderName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Matches(/^[6-9][0-9]{9}$/, { message: 'whatsapp must be an Indian 10-digit number' })
+  whatsapp?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(3)
+  @ArrayMaxSize(3)
+  @Matches(/^\d{5,20}$/, { each: true, message: 'teammateUids must be 5-20 digits' })
+  teammateUids?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  @Equals(true)
+  consent?: boolean;
+}
+
+export class AssignLobbyDto {
+  @ApiProperty()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  lobby!: number;
+}
+
+export class UpsertRoomDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  roomId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  roomPassword!: string;
+}
+
+export class CreateAnnouncementDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  body!: string;
+}
+
+export class UpsertResultDto {
+  @ApiProperty({ enum: ['qualifier', 'final'] })
+  @IsIn(['qualifier', 'final'])
+  round!: 'qualifier' | 'final';
+
+  @ApiProperty()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  placement!: number;
+
+  @ApiProperty()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  kills!: number;
+}
+
+export class TieBreakDto {
+  @ApiProperty()
+  @Type(() => Number)
+  @IsInt()
+  adminTieBreak!: number;
+}
+
+export class FinalistDto {
+  @ApiProperty()
+  @IsBoolean()
+  finalist!: boolean;
 }

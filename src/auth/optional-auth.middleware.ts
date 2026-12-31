@@ -17,7 +17,9 @@ export class OptionalAuthMiddleware implements NestMiddleware {
     const token = bearerToken(req.header('authorization'));
     if (token) {
       try {
-        req.authUserId = await this.jwt.verify(token);
+        const verified = await this.jwt.verify(token);
+        req.authUserId = verified.sub;
+        req.authEmail = verified.email;
       } catch {
         // Leave the caller anonymous for rate limiting; AuthGuard still rejects protected routes.
         next();
@@ -36,6 +38,7 @@ export class OptionalAuthMiddleware implements NestMiddleware {
           role: row.role,
           university: row.university,
           location: row.location,
+          email: req.authEmail ?? null,
         };
       }
     }

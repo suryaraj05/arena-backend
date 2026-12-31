@@ -33,7 +33,12 @@ export const registrationStateEnum = pgEnum('registration_state', [
   'confirmed',
   'waitlisted',
   'cancelled',
+  'pending',
+  'approved',
+  'rejected',
 ]);
+export const registrationModeEnum = pgEnum('registration_mode', ['team', 'leader']);
+export const tournamentRoundEnum = pgEnum('tournament_round', ['qualifier', 'final']);
 
 export const users = pgTable(
   'users',
@@ -147,6 +152,8 @@ export const tournaments = pgTable(
     regClosesAt: timestamp('reg_closes_at', { withTimezone: true }).notNull(),
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
     nextWaitlistNo: integer('next_waitlist_no').notNull().default(1),
+    registrationMode: registrationModeEnum('registration_mode').notNull().default('team'),
+    roomDetailsReleaseAt: timestamp('room_details_release_at', { withTimezone: true }),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -179,6 +186,14 @@ export const registrations = pgTable(
       .references(() => users.id),
     state: registrationStateEnum('state').notNull(),
     waitlistNo: integer('waitlist_no'),
+    squadName: text('squad_name'),
+    leaderName: text('leader_name'),
+    whatsapp: text('whatsapp'),
+    email: text('email'),
+    consent18Plus: boolean('consent_18_plus'),
+    lobby: smallint('lobby'),
+    adminTieBreak: integer('admin_tie_break'),
+    finalist: boolean('finalist').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -188,10 +203,13 @@ export const registrations = pgTable(
     ),
     uniqueIndex('registrations_active_team_uidx')
       .on(t.tournamentId, t.teamId)
-      .where(sql`${t.teamId} IS NOT NULL AND ${t.state} <> 'cancelled'`),
+      .where(sql`${t.teamId} IS NOT NULL AND ${t.state} NOT IN ('cancelled', 'rejected')`),
     uniqueIndex('registrations_active_solo_uidx')
       .on(t.tournamentId, t.captainId)
-      .where(sql`${t.teamId} IS NULL AND ${t.state} <> 'cancelled'`),
+      .where(sql`${t.teamId} IS NULL AND ${t.state} NOT IN ('cancelled', 'rejected')`),
+    uniqueIndex('registrations_active_squad_name_uidx')
+      .on(t.tournamentId, sql`lower(${t.squadName})`)
+      .where(sql`${t.squadName} IS NOT NULL AND ${t.state} NOT IN ('cancelled', 'rejected')`),
     index('registrations_waitlist_idx')
       .on(t.tournamentId, t.waitlistNo)
       .where(sql`${t.state} = 'waitlisted'`),
@@ -211,17 +229,57 @@ export const registrationPlayers = pgTable(
     tournamentId: uuid('tournament_id')
       .notNull()
       .references(() => tournaments.id),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id),
+    userId: uuid('user_id').references(() => users.id),
     ingameUid: text('ingame_uid').notNull(),
     active: boolean('active').notNull().default(true),
   },
   (t) => [
-    uniqueIndex('registration_players_active_uidx')
+    uniqueIndex('registration_players_active_user_uidx')
       .on(t.tournamentId, t.userId)
+      .where(sql`${t.active} AND ${t.userId} IS NOT NULL`),
+    uniqueIndex('registration_players_active_uid_uidx')
+      .on(t.tournamentId, t.ingameUid)
       .where(sql`${t.active}`),
   ],
+);
+
+export const tournamentRooms = pgTable(
+  'tournament_rooms',
+  {
+    tournamentId: uuid('tournament_id')
+      .notNull()
+      .references(() => tournaments.id),
+    round: tournamentRoundEnum('round').notNull(),
+    lobby: smallint('lobby').notNull(),
+    roomId: text('room_id').notNull(),
+    roomPassword: text('room_password').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tournamentId, t.round, t.lobby] })],
+);
+
+export const tournamentAnnouncements = pgTable('tournament_announcements', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tournamentId: uuid('tournament_id')
+    .notNull()
+    .references(() => tournaments.id),
+  body: text('body').notNull(),
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => users.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const registrationResults = pgTable(
+  'registration_results',
+  {
+    registrationId: uuid('registration_id')
+      .notNull()
+      .references(() => registrations.id),
+    round: tournamentRoundEnum('round').notNull(),
+    placement: integer('placement').notNull(),
+    kills: integer('kills').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.registrationId, t.round] })],
 );
 
 export const idempotencyKeys = pgTable(

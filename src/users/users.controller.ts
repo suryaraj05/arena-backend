@@ -25,8 +25,9 @@ export class UsersController {
   }
 
   @Get('me')
-  me(@CurrentUser() user: AuthUser): AuthUser {
-    return user;
+  me(@CurrentUser() user: AuthUser): Omit<AuthUser, 'email'> {
+    const { email: _email, ...profile } = user;
+    return profile;
   }
 
   @Patch('me')

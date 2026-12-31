@@ -1,12 +1,16 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
   Headers,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
+  Query,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -19,11 +23,18 @@ import {
   requireIdempotencyKey,
 } from '../registrations/registrations.service';
 import {
+  AssignLobbyDto,
+  CreateAnnouncementDto,
   CreateRegistrationDto,
   CreateTournamentDto,
+  FinalistDto,
+  TieBreakDto,
   UpdateTournamentDto,
   UpdateTournamentStateDto,
+  UpsertResultDto,
+  UpsertRoomDto,
 } from './dto';
+import { EventsService } from './events.service';
 import { TournamentsService } from './tournaments.service';
 
 @ApiTags('tournaments')
@@ -32,6 +43,7 @@ export class TournamentsController {
   constructor(
     private readonly tournaments: TournamentsService,
     private readonly registrations: RegistrationsService,
+    private readonly events: EventsService,
   ) {}
 
   @Post('admin/tournaments')
@@ -68,10 +80,94 @@ export class TournamentsController {
     return this.tournaments.listRegistrations(id);
   }
 
+  @Post('admin/tournaments/:id/announcements')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  announce(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateAnnouncementDto,
+  ) {
+    return this.events.createAnnouncement(user.id, id, dto.body);
+  }
+
+  @Put('admin/tournaments/:id/rooms/:round/:lobby')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  setRoom(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('round') round: string,
+    @Param('lobby', ParseIntPipe) lobby: number,
+    @Body() dto: UpsertRoomDto,
+  ) {
+    if (round !== 'qualifier' && round !== 'final') {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'round must be qualifier or final',
+      });
+    }
+    return this.events.upsertRoom(id, round, lobby, dto.roomId, dto.roomPassword);
+  }
+
+  @Post('admin/tournaments/:id/finalists')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  computeFinalists(@Param('id', ParseUUIDPipe) id: string) {
+    return this.events.computeFinalists(id);
+  }
+
+  @Post('admin/registrations/:id/approve')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  approve(@Param('id', ParseUUIDPipe) id: string) {
+    return this.events.approve(id);
+  }
+
+  @Post('admin/registrations/:id/reject')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  reject(@Param('id', ParseUUIDPipe) id: string) {
+    return this.events.reject(id);
+  }
+
+  @Patch('admin/registrations/:id/lobby')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  lobby(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AssignLobbyDto) {
+    return this.events.assignLobby(id, dto.lobby);
+  }
+
+  @Patch('admin/registrations/:id/result')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  result(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpsertResultDto) {
+    return this.events.upsertResult(id, dto.round, dto.placement, dto.kills);
+  }
+
+  @Patch('admin/registrations/:id/tie-break')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  tieBreak(@Param('id', ParseUUIDPipe) id: string, @Body() dto: TieBreakDto) {
+    return this.events.setTieBreak(id, dto.adminTieBreak);
+  }
+
+  @Patch('admin/registrations/:id/finalist')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  finalist(@Param('id', ParseUUIDPipe) id: string, @Body() dto: FinalistDto) {
+    return this.events.setFinalist(id, dto.finalist);
+  }
+
   @Get('tournaments')
   @Public()
   list(@OptionalUser() user?: AuthUser) {
     return this.tournaments.list(user);
+  }
+
+  @Get('tournaments/:id/leaderboard')
+  @Public()
+  leaderboard(@Param('id', ParseUUIDPipe) id: string) {
+    return this.events.leaderboard(id);
   }
 
   @Get('tournaments/:id')
@@ -94,6 +190,7 @@ export class TournamentsController {
   ) {
     const result = await this.registrations.register(
       user.id,
+      user.email ?? null,
       id,
       dto,
       requireIdempotencyKey(idempotencyKey),
@@ -110,6 +207,25 @@ export class TournamentsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.registrations.mine(user.id, id);
+  }
+
+  @Get('tournaments/:id/announcements')
+  @ApiBearerAuth()
+  announcements(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.events.announcements(user.id, id);
+  }
+
+  @Get('tournaments/:id/room')
+  @ApiBearerAuth()
+  room(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('round') round?: string,
+  ) {
+    return this.events.room(user.id, id, round === 'final' ? 'final' : 'qualifier');
   }
 
   @Post('registrations/:id/cancel')

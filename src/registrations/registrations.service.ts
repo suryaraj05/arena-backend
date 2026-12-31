@@ -29,6 +29,7 @@ type TournamentLock = {
   capacity: number;
   slots_taken: number;
   state: string;
+  registration_mode: string;
   reg_opens_at: Date;
   reg_closes_at: Date;
   starts_at: Date;
@@ -46,6 +47,7 @@ export class RegistrationsService {
 
   async register(
     userId: string,
+    email: string | null,
     tournamentId: string,
     dto: CreateRegistrationDto,
     idempotencyKey: string,
@@ -62,6 +64,16 @@ export class RegistrationsService {
 
         const tournament = await this.lockTournament(tx, tournamentId);
         this.assertOpen(tournament);
+
+        if (tournament.registration_mode === 'leader') {
+          return await this.registerLeader(tx, userId, email, tournament, dto, idempotencyKey);
+        }
+        if (dto.squadName || dto.leaderName || dto.whatsapp || dto.teammateUids || dto.consent) {
+          throw new BadRequestException({
+            code: 'VALIDATION_ERROR',
+            message: 'This tournament uses team or solo registration',
+          });
+        }
 
         const roster = await this.lockAndLoadRoster(tx, userId, tournament, dto.teamId);
         const state =
@@ -166,7 +178,10 @@ export class RegistrationsService {
       if (isUniqueViolation(err)) {
         throw new ConflictException({
           code: 'CONFLICT',
-          message: 'This team or player is already registered',
+          message:
+            dto.squadName || dto.teammateUids
+              ? 'This squad or game ID is already registered'
+              : 'This team or player is already registered',
         });
       }
       throw err;
@@ -241,7 +256,7 @@ export class RegistrationsService {
         });
       }
 
-      const wasConfirmed = registration.state === 'confirmed';
+      const heldSlot = holdsSlot(registration.state);
       await tx
         .update(registrations)
         .set({ state: 'cancelled', waitlistNo: null })
@@ -251,11 +266,11 @@ export class RegistrationsService {
         .set({ active: false })
         .where(eq(registrationPlayers.registrationId, registrationId));
 
-      if (wasConfirmed) {
+      if (heldSlot) {
         await tx.execute(
           sql`UPDATE tournaments SET slots_taken = slots_taken - 1, updated_at = now() WHERE id = ${tournament.id}`,
         );
-        await this.promoteNext(tx, tournament.id);
+        await this.promoteNext(tx, tournament.id, tournament.registration_mode);
       }
 
       const body = { id: registrationId, state: 'cancelled' };
@@ -273,6 +288,166 @@ export class RegistrationsService {
     }
   }
 
+  private async registerLeader(
+    tx: Tx,
+    userId: string,
+    email: string | null,
+    tournament: TournamentLock,
+    dto: CreateRegistrationDto,
+    idempotencyKey: string,
+  ): Promise<IdempotentResult> {
+    if (dto.teamId) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'This tournament uses leader registration',
+      });
+    }
+    const squadName = dto.squadName?.trim() ?? '';
+    const leaderName = dto.leaderName?.trim() ?? '';
+    if (
+      !squadName ||
+      !leaderName ||
+      !dto.whatsapp ||
+      !dto.teammateUids ||
+      dto.teammateUids.length !== 3 ||
+      dto.consent !== true
+    ) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Leader registration needs squadName, leaderName, whatsapp, three teammateUids, and consent',
+      });
+    }
+    if (!email) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Login email is required',
+      });
+    }
+    if (tournament.team_size !== 4) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Leader tournaments must be squad size 4',
+      });
+    }
+
+    const [game] = await tx.execute<{ code: string }>(
+      sql`SELECT code FROM games WHERE id = ${tournament.game_id}::uuid`,
+    );
+    if (game?.code !== 'ff_max') {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Leader tournaments are Free Fire MAX',
+      });
+    }
+
+    const leaderUid = await this.requireProfile(tx, userId, tournament.game_id);
+    const uids = [leaderUid, ...dto.teammateUids];
+    if (new Set(uids).size !== 4) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'All four game IDs must be distinct',
+      });
+    }
+
+    const state = tournament.slots_taken < tournament.capacity ? 'pending' : 'waitlisted';
+    const waitlistNo = state === 'waitlisted' ? tournament.next_waitlist_no : null;
+    const playerValues = sql.join(
+      [
+        sql`(${userId}::uuid, ${leaderUid})`,
+        ...dto.teammateUids.map((uid) => sql`(NULL::uuid, ${uid})`),
+      ],
+      sql`, `,
+    );
+
+    const [written] = await tx.execute<{
+      id: string;
+      state: string;
+      waitlistNo: number | null;
+      squadName: string;
+    }>(sql`
+      WITH reg AS (
+        INSERT INTO registrations (
+          tournament_id, team_id, captain_id, state, waitlist_no,
+          squad_name, leader_name, whatsapp, email, consent_18_plus
+        )
+        VALUES (
+          ${tournament.id}::uuid,
+          NULL,
+          ${userId}::uuid,
+          ${state}::registration_state,
+          ${waitlistNo},
+          ${squadName},
+          ${leaderName},
+          ${dto.whatsapp},
+          ${email},
+          true
+        )
+        RETURNING id, tournament_id, state, waitlist_no, squad_name
+      ),
+      players AS (
+        INSERT INTO registration_players (registration_id, tournament_id, user_id, ingame_uid, active)
+        SELECT reg.id, reg.tournament_id, v.user_id, v.ingame_uid, true
+        FROM reg
+        CROSS JOIN (VALUES ${playerValues}) AS v(user_id, ingame_uid)
+        RETURNING registration_id
+      ),
+      slot AS (
+        UPDATE tournaments
+        SET
+          slots_taken = slots_taken + ${state === 'pending' ? 1 : 0},
+          next_waitlist_no = next_waitlist_no + ${state === 'waitlisted' ? 1 : 0},
+          updated_at = now()
+        WHERE id = ${tournament.id}::uuid
+        RETURNING id
+      ),
+      body AS (
+        SELECT
+          id,
+          state,
+          waitlist_no,
+          squad_name,
+          jsonb_build_object(
+            'id', id,
+            'tournamentId', tournament_id,
+            'state', state,
+            'waitlistNo', waitlist_no,
+            'squadName', squad_name
+          ) AS response_body
+        FROM reg
+      ),
+      keyed AS (
+        UPDATE idempotency_keys
+        SET status_code = 201, response_body = body.response_body
+        FROM body
+        WHERE idempotency_keys.user_id = ${userId}::uuid
+          AND idempotency_keys.key = ${idempotencyKey}
+        RETURNING idempotency_keys.key
+      )
+      SELECT
+        body.id,
+        body.state,
+        body.waitlist_no AS "waitlistNo",
+        body.squad_name AS "squadName"
+      FROM body
+    `);
+    if (!written) {
+      throw new ConflictException({
+        code: 'CONFLICT',
+        message: 'Could not store registration',
+      });
+    }
+    return {
+      status: 201,
+      body: {
+        id: written.id,
+        tournamentId: tournament.id,
+        state: written.state,
+        waitlistNo: written.waitlistNo,
+        squadName: written.squadName,
+      },
+    };
+  }
+
   async mine(userId: string, tournamentId: string) {
     const [row] = await this.db
       .select({
@@ -281,6 +456,10 @@ export class RegistrationsService {
         teamId: registrations.teamId,
         state: registrations.state,
         waitlistNo: registrations.waitlistNo,
+        squadName: registrations.squadName,
+        leaderName: registrations.leaderName,
+        lobby: registrations.lobby,
+        finalist: registrations.finalist,
       })
       .from(registrationPlayers)
       .innerJoin(registrations, eq(registrations.id, registrationPlayers.registrationId))
@@ -301,7 +480,7 @@ export class RegistrationsService {
     return row;
   }
 
-  private async promoteNext(tx: Tx, tournamentId: string) {
+  async promoteNext(tx: Tx, tournamentId: string, registrationMode: string) {
     const next = await tx.execute<{ id: string }>(
       sql`SELECT id FROM registrations
           WHERE tournament_id = ${tournamentId} AND state = 'waitlisted'
@@ -315,7 +494,10 @@ export class RegistrationsService {
     }
     await tx
       .update(registrations)
-      .set({ state: 'confirmed', waitlistNo: null })
+      .set({
+        state: registrationMode === 'leader' ? 'pending' : 'confirmed',
+        waitlistNo: null,
+      })
       .where(eq(registrations.id, promoted.id));
     await tx.execute(
       sql`UPDATE tournaments SET slots_taken = slots_taken + 1, updated_at = now() WHERE id = ${tournamentId}`,
@@ -328,6 +510,13 @@ export class RegistrationsService {
     tournament: TournamentLock,
     teamId: string | undefined,
   ) {
+    if (tournament.registration_mode === 'leader') {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'This tournament uses leader registration',
+      });
+    }
+
     if (tournament.team_size === 1) {
       if (teamId) {
         throw new BadRequestException({
@@ -433,7 +622,7 @@ export class RegistrationsService {
 
   private async lockTournament(tx: Tx, id: string): Promise<TournamentLock> {
     const rows = await tx.execute<TournamentLock>(
-      sql`SELECT id, game_id, team_size, capacity, slots_taken, state,
+      sql`SELECT id, game_id, team_size, capacity, slots_taken, state, registration_mode,
                  reg_opens_at, reg_closes_at, starts_at, next_waitlist_no
           FROM tournaments WHERE id = ${id} FOR UPDATE`,
     );
@@ -536,4 +725,8 @@ function hashRequest(method: string, path: string, body: unknown): string {
   return createHash('sha256')
     .update(JSON.stringify({ method, path, body }))
     .digest('hex');
+}
+
+function holdsSlot(state: string): boolean {
+  return state === 'confirmed' || state === 'pending' || state === 'approved';
 }
