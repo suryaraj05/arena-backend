@@ -125,12 +125,16 @@ describe('rate limit', () => {
       .expect(200);
   });
 
-  it('allows CORS from localhost:3002', async () => {
+  it.each([
+    'http://localhost:3002',
+    'https://www.arenaapexx.in',
+    'https://arenaapexx.in',
+  ])('allows CORS from %s', async (origin) => {
     await request(app.getHttpServer())
       .options('/api/v1/games')
-      .set('Origin', 'http://localhost:3002')
+      .set('Origin', origin)
       .set('Access-Control-Request-Method', 'GET')
       .expect(204)
-      .expect('Access-Control-Allow-Origin', 'http://localhost:3002');
+      .expect('Access-Control-Allow-Origin', origin);
   });
 });
