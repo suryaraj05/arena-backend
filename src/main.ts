@@ -4,7 +4,6 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
-import { proxyProbeMiddleware } from './common/proxy-probe.middleware';
 import { requestIdMiddleware } from './common/request-id.middleware';
 import { loadEnv } from './config/env';
 
@@ -13,9 +12,9 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.enableShutdownHooks();
   app.set('trust proxy', 1);
+  app.enableCors({ origin: ['http://localhost:3002'] });
 
   app.use(requestIdMiddleware);
-  app.use(proxyProbeMiddleware);
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({

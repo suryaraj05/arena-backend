@@ -11,6 +11,7 @@ export async function createTestApp(): Promise<INestApplication> {
 
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   app.set('trust proxy', 1);
+  app.enableCors({ origin: ['http://localhost:3002'] });
   app.use(requestIdMiddleware);
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(

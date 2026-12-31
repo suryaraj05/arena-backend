@@ -22,17 +22,35 @@ import { UsersModule } from './users/users.module';
       load: [() => loadEnv()],
     }),
     ThrottlerModule.forRootAsync({
-      useFactory: () => ({
-        throttlers: [
-          {
-            ttl: 60_000,
-            limit: Number(
-              process.env.THROTTLE_LIMIT ??
-                (process.env.NODE_ENV === 'test' ? 1000 : 120),
-            ),
-          },
-        ],
-      }),
+      useFactory: () => {
+        const testLimit = process.env.THROTTLE_LIMIT
+          ? Number(process.env.THROTTLE_LIMIT)
+          : process.env.NODE_ENV === 'test'
+            ? 1000
+            : undefined;
+        return {
+          throttlers: [
+            {
+              name: 'anon',
+              ttl: 60_000,
+              limit: testLimit ?? 600,
+              skipIf: (context) =>
+                Boolean(
+                  context.switchToHttp().getRequest<{ authUserId?: string }>()
+                    .authUserId,
+                ),
+            },
+            {
+              name: 'user',
+              ttl: 60_000,
+              limit: testLimit ?? 120,
+              skipIf: (context) =>
+                !context.switchToHttp().getRequest<{ authUserId?: string }>()
+                  .authUserId,
+            },
+          ],
+        };
+      },
     }),
     DbModule,
     AuthModule,

@@ -72,21 +72,65 @@ describe('rate limit', () => {
       .expect(200);
   });
 
-  it('limits anonymous callers by trusted client IP', async () => {
+  it('limits anonymous callers by CF-Connecting-IP', async () => {
     for (let i = 0; i < 3; i += 1) {
       await request(app.getHttpServer())
         .get('/api/v1/games')
-        .set('X-Forwarded-For', '203.0.113.20')
+        .set('CF-Connecting-IP', '203.0.113.20')
+        .set('X-Forwarded-For', '198.51.100.1')
         .expect(200);
     }
     await request(app.getHttpServer())
       .get('/api/v1/games')
-      .set('X-Forwarded-For', '203.0.113.20')
+      .set('CF-Connecting-IP', '203.0.113.20')
+      .set('X-Forwarded-For', '198.51.100.99')
       .expect(429);
 
     await request(app.getHttpServer())
       .get('/api/v1/games')
-      .set('X-Forwarded-For', '203.0.113.21')
+      .set('CF-Connecting-IP', '203.0.113.21')
       .expect(200);
+  });
+
+  it('falls back to req.ip when CF-Connecting-IP is not a real address', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await request(app.getHttpServer())
+        .get('/api/v1/games')
+        .set('CF-Connecting-IP', 'not-an-ip')
+        .set('X-Forwarded-For', '203.0.113.30')
+        .expect(200);
+    }
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', 'not-an-ip')
+      .set('X-Forwarded-For', '203.0.113.30')
+      .expect(429);
+  });
+
+  it('groups anonymous IPv6 callers by /64', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await request(app.getHttpServer())
+        .get('/api/v1/games')
+        .set('CF-Connecting-IP', '2001:db8:1:2:aaaa::1')
+        .expect(200);
+    }
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', '2001:db8:1:2:bbbb::2')
+      .expect(429);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/games')
+      .set('CF-Connecting-IP', '2001:db8:1:3::1')
+      .expect(200);
+  });
+
+  it('allows CORS from localhost:3002', async () => {
+    await request(app.getHttpServer())
+      .options('/api/v1/games')
+      .set('Origin', 'http://localhost:3002')
+      .set('Access-Control-Request-Method', 'GET')
+      .expect(204)
+      .expect('Access-Control-Allow-Origin', 'http://localhost:3002');
   });
 });
