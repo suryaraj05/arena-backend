@@ -211,3 +211,17 @@ export class FinalistDto {
   @IsBoolean()
   finalist!: boolean;
 }
+
+export class UpdatePaymentSettingsDto {
+  @ApiProperty()
+  @IsString()
+  @Matches(/^[A-Za-z0-9._-]{2,255}@[A-Za-z0-9.-]{2,64}$/, {
+    message: 'upiId must look like name@bank',
+  })
+  upiId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  payeeName!: string;
+}

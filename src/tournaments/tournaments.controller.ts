@@ -29,12 +29,14 @@ import {
   CreateTournamentDto,
   FinalistDto,
   TieBreakDto,
+  UpdatePaymentSettingsDto,
   UpdateTournamentDto,
   UpdateTournamentStateDto,
   UpsertResultDto,
   UpsertRoomDto,
 } from './dto';
 import { EventsService } from './events.service';
+import { PaymentsService } from './payments.service';
 import { TournamentsService } from './tournaments.service';
 
 @ApiTags('tournaments')
@@ -44,7 +46,21 @@ export class TournamentsController {
     private readonly tournaments: TournamentsService,
     private readonly registrations: RegistrationsService,
     private readonly events: EventsService,
+    private readonly payments: PaymentsService,
   ) {}
+
+  @Get('payment-settings')
+  @Public()
+  paymentSettings() {
+    return this.payments.get();
+  }
+
+  @Put('admin/payment-settings')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  updatePaymentSettings(@Body() dto: UpdatePaymentSettingsDto) {
+    return this.payments.update(dto);
+  }
 
   @Post('admin/tournaments')
   @ApiBearerAuth()

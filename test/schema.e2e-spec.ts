@@ -15,6 +15,7 @@ const TABLES = [
   'tournament_rooms',
   'tournament_announcements',
   'registration_results',
+  'payment_settings',
 ];
 
 describe('schema', () => {
