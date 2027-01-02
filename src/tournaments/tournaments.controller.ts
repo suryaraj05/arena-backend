@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   Param,
   ParseIntPipe,
@@ -11,11 +12,13 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { AdminGuard } from '../common/admin.guard';
 import { AuthUser, CurrentUser, OptionalUser, Public } from '../common/auth.decorators';
 import {
@@ -242,6 +245,39 @@ export class TournamentsController {
     @Query('round') round?: string,
   ) {
     return this.events.room(user.id, id, round === 'final' ? 'final' : 'qualifier');
+  }
+
+  @Post('registrations/:id/payment-proof')
+  @ApiBearerAuth()
+  savePaymentProof(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.registrations.savePaymentProof(user.id, id, req.body);
+  }
+
+  @Get('registrations/:id/payment-proof')
+  @ApiBearerAuth()
+  @Header('Cache-Control', 'private, no-store')
+  async myPaymentProof(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const proof = await this.registrations.paymentProof(user.id, id, false);
+    return new StreamableFile(proof.bytes, { type: proof.mime, disposition: 'inline' });
+  }
+
+  @Get('admin/registrations/:id/payment-proof')
+  @ApiBearerAuth()
+  @UseGuards(AdminGuard)
+  @Header('Cache-Control', 'private, no-store')
+  async adminPaymentProof(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const proof = await this.registrations.paymentProof(user.id, id, true);
+    return new StreamableFile(proof.bytes, { type: proof.mime, disposition: 'inline' });
   }
 
   @Post('registrations/:id/cancel')

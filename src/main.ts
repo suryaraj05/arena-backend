@@ -16,6 +16,10 @@ async function bootstrap(): Promise<void> {
   app.enableCors({ origin: corsOrigins });
 
   app.use(requestIdMiddleware);
+  app.useBodyParser('raw', {
+    type: ['image/jpeg', 'image/png', 'image/webp'],
+    limit: '4mb',
+  });
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({

@@ -295,6 +295,7 @@ export class TournamentsService {
         lobby: registrations.lobby,
         finalist: registrations.finalist,
         createdAt: registrations.createdAt,
+        paymentProofAt: registrations.paymentProofAt,
       })
       .from(registrations)
       .innerJoin(users, eq(users.id, registrations.captainId))
@@ -309,12 +310,16 @@ export class TournamentsService {
       })
       .from(registrationPlayers)
       .where(eq(registrationPlayers.tournamentId, id));
-    return rows.map((row) => ({
-      ...row,
-      gameIds: players
-        .filter((player) => player.registrationId === row.id)
-        .map((player) => player.ingameUid),
-    }));
+    return rows.map((row) => {
+      const { paymentProofAt, ...rest } = row;
+      return {
+        ...rest,
+        hasPaymentProof: paymentProofAt != null,
+        gameIds: players
+          .filter((player) => player.registrationId === row.id)
+          .map((player) => player.ingameUid),
+      };
+    });
   }
 
   toPublic(row: typeof tournaments.$inferSelect) {

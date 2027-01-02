@@ -460,6 +460,7 @@ export class RegistrationsService {
         leaderName: registrations.leaderName,
         lobby: registrations.lobby,
         finalist: registrations.finalist,
+        paymentProofAt: registrations.paymentProofAt,
       })
       .from(registrationPlayers)
       .innerJoin(registrations, eq(registrations.id, registrationPlayers.registrationId))
@@ -477,7 +478,97 @@ export class RegistrationsService {
         message: 'Registration not found',
       });
     }
-    return row;
+    const { paymentProofAt, ...rest } = row;
+    return { ...rest, hasPaymentProof: paymentProofAt != null };
+  }
+
+  async savePaymentProof(userId: string, registrationId: string, body: unknown) {
+    const bytes = asImageBuffer(body);
+    if (bytes.length > PROOF_MAX_BYTES) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Payment proof must be 4 MB or smaller',
+      });
+    }
+    const mime = proofMime(bytes);
+    if (!mime) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Payment proof must be a JPEG, PNG, or WebP image',
+      });
+    }
+
+    const [existing] = await this.db
+      .select({
+        id: registrations.id,
+        captainId: registrations.captainId,
+        state: registrations.state,
+      })
+      .from(registrations)
+      .where(eq(registrations.id, registrationId))
+      .limit(1);
+    if (!existing) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Registration not found',
+      });
+    }
+    if (existing.captainId !== userId) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Only the captain can attach payment proof',
+      });
+    }
+    if (existing.state !== 'pending' && existing.state !== 'waitlisted') {
+      throw new ConflictException({
+        code: 'CONFLICT',
+        message: 'Payment proof can only be attached while the squad is pending or waitlisted',
+      });
+    }
+
+    await this.db.execute(sql`
+      UPDATE registrations
+      SET
+        payment_proof = ${bytes},
+        payment_proof_mime = ${mime},
+        payment_proof_at = now()
+      WHERE id = ${registrationId}::uuid
+    `);
+    return { id: registrationId, hasPaymentProof: true };
+  }
+
+  async paymentProof(userId: string, registrationId: string, admin: boolean) {
+    const [row] = await this.db.execute<{
+      captain_id: string;
+      payment_proof: Buffer | Uint8Array | null;
+      payment_proof_mime: string | null;
+    }>(sql`
+      SELECT captain_id, payment_proof, payment_proof_mime
+      FROM registrations
+      WHERE id = ${registrationId}::uuid
+    `);
+    if (!row) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Registration not found',
+      });
+    }
+    if (!admin && row.captain_id !== userId) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Only the captain can view this payment proof',
+      });
+    }
+    if (!row.payment_proof || !row.payment_proof_mime) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Payment proof not found',
+      });
+    }
+    return {
+      mime: row.payment_proof_mime,
+      bytes: Buffer.from(row.payment_proof),
+    };
   }
 
   async promoteNext(tx: Tx, tournamentId: string, registrationMode: string) {
@@ -729,4 +820,46 @@ function hashRequest(method: string, path: string, body: unknown): string {
 
 function holdsSlot(state: string): boolean {
   return state === 'confirmed' || state === 'pending' || state === 'approved';
+}
+
+const PROOF_MAX_BYTES = 4 * 1024 * 1024;
+
+function asImageBuffer(body: unknown): Buffer {
+  if (Buffer.isBuffer(body)) {
+    return body;
+  }
+  if (body instanceof Uint8Array) {
+    return Buffer.from(body);
+  }
+  throw new BadRequestException({
+    code: 'VALIDATION_ERROR',
+    message: 'Send the payment proof as a JPEG, PNG, or WebP image',
+  });
+}
+
+function proofMime(bytes: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
 }

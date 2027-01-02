@@ -194,6 +194,8 @@ export const registrations = pgTable(
     lobby: smallint('lobby'),
     adminTieBreak: integer('admin_tie_break'),
     finalist: boolean('finalist').notNull().default(false),
+    paymentProofMime: text('payment_proof_mime'),
+    paymentProofAt: timestamp('payment_proof_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
